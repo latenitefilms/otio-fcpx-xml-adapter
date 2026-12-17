@@ -180,7 +180,11 @@ You can read [Demystifying Final Cut Pro XMLs by Philip Hodgetts and Gregory Cla
 
 ---
 
-### What other FCPXML Tools Exist swift-daw-file-tools
+### What other FCPXML Tools Exist?
+
+If you're looking for a rock-solid commercial solution for FCPXML, have a look at [FCPXMLKit](https://fcp.cafe/latenite/#fcpxmlkit).
+
+Alternatively...
 
 #### SwiftFCPXML
 
