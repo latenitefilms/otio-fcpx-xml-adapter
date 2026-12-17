@@ -138,7 +138,7 @@ python3 -c "import opentimelineio as otio; print(sorted(otio.adapters.available_
 
 ### How can I validate a FCPXML document?
 
-macOS has a built in XML lint tool - allowing you to validate a `FCPXML` document against it's `DTD` file.
+macOS has a built in XML lint tool - allowing you to validate a `FCPXML` document against its `DTD` file.
 
 A DTD (Document Type Definition) file is used in XML to define the structure and the legal elements and attributes of an XML document.
 
