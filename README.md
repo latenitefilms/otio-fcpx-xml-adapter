@@ -235,7 +235,7 @@ Nothing in the license file or this project grants any right to use Pixar or any
 
 ---
 
-## Contributions
+# Contributions
 
 If you want to contribute to the project, please read the [Contributing website](https://opentimelineio.readthedocs.io/en/latest/tutorials/contributing.html).
 
