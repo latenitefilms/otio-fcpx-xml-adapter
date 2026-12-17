@@ -3,9 +3,9 @@
     "adapters" : [
         {
             "OTIO_SCHEMA": "Adapter.1",
-            "name": "fcpx_xml",
-            "filepath": "fcpx_xml.py",
-            "suffixes": ["fcpxml"]
+            "name": "fcpxml",
+            "filepath": "fcpxml.py",
+            "suffixes": ["fcpxml", "fcpxmld"]
         }
     ]
 }
