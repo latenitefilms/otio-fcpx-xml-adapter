@@ -1,7 +1,6 @@
 # OpenTimelineIO FCPXML Adapter
-[![Build Status](https://github.com/OpenTimelineIO/otio-fcpx-xml-adapter/actions/workflows/ci.yaml/badge.svg)](https://github.com/OpenTimelineIO/otio-fcpx-xml-adapter/actions/workflows/ci.yaml)
-![Dynamic YAML Badge](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FOpenTimelineIO%2Fotio-fcpx-xml-adapter%2Fmain%2F.github%2Fworkflows%2Fci.yaml&query=%24.jobs%5B%22test-plugin%22%5D.strategy.matrix%5B%22otio-version%22%5D&label=OpenTimelineIO)
-![Dynamic YAML Badge](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FOpenTimelineIO%2Fotio-fcpx-xml-adapter%2Fmain%2F.github%2Fworkflows%2Fci.yaml&query=%24.jobs%5B%22test-plugin%22%5D.strategy.matrix%5B%22python-version%22%5D&label=Python)
+
+This is a **fork** of the official OpenTimelineIO FCPXML Adapter.
 
 The `FCPXML` adapter is part of OpenTimelineIO's contributor adapter plugins.
 
@@ -18,7 +17,7 @@ For more information on the FCPXML format please check the links in the [referen
 
 ## Maintainer
 
-The OpenTimelineIO FCPXML Adapter is now maintained by [Chris Hocking](https://github.com/latenitefilms) at [LateNite](https://fcp.cafe/latenite/).
+This OpenTimelineIO FCPXML Adapter **fork** is maintained by [Chris Hocking](https://github.com/latenitefilms) at [LateNite](https://fcp.cafe/latenite/).
 
 Chris runs [FCP Cafe](https://fcp.cafe) - the ultimate nerd community for Final Cut Pro editors and developers.
 
@@ -243,6 +242,6 @@ Please also read up on [testing your code](https://github.com/OpenTimelineIO/oti
 
 ---
 
-## Contact
+## OpenTimelineIO
 
 For more information, please visit the [OpenTimelineIO website](https://opentimeline.io) or join our [Discussion Forum](https://lists.aswf.io/g/otio-discussion).
