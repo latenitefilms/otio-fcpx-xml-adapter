@@ -15,6 +15,12 @@ For more information on the FCPXML format please check the links in the [referen
 
 ---
 
+## Commercial Solution
+
+If you're looking for a rock-solid commercial solution for FCPXML, have a look at [FCPXMLKit](https://fcp.cafe/latenite/#fcpxmlkit).
+
+---
+
 ## Maintainer
 
 This OpenTimelineIO FCPXML Adapter **fork** is maintained by [Chris Hocking](https://github.com/latenitefilms) at [LateNite](https://fcp.cafe/latenite/).
