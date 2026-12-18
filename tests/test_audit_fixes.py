@@ -1442,3 +1442,235 @@ def test_validation_counts_and_unexplained_exit(monkeypatch):
     messages = b"aborted"
     with pytest.raises(AssertionError, match="without validity errors"):
         _validation_errors("", "1.14")
+
+
+# Round 2 regressions
+@pytest.mark.parametrize("parent", ["gap", "sync-clip", "clip"])
+def test_negative_parent_coordinates_for_anchors_and_connected_spines(parent):
+    start = -5 if parent == "clip" else -10
+    children = f"""
+        <audio ref="a" lane="-1" offset="{start + 2}s" duration="2s"/>
+        <spine lane="-2" offset="{start + 1}s">
+            <audio ref="a" duration="1s"/><audio ref="a" duration="1s"/>
+        </spine>"""
+    if parent == "sync-clip":
+        xml = _project(f'<sync-clip tcStart="-10s" duration="5s">{children}</sync-clip>')
+    elif parent == "gap":
+        xml = _project(f'<gap offset="-10s" start="-10s" duration="5s">{children}</gap>', sequence_attrs='tcStart="-10s"')
+    else:
+        xml = _project(f'<clip start="-5s" duration="5s"><video ref="v" duration="5s"/>{children}</clip>')
+    timeline = read_from_string(xml)
+    out = write_to_string(timeline)
+    root = ET.fromstring(out)
+    assert root.find('.//clip[@lane="-1"]').get("offset") == f"{start + 2}s"
+    assert root.find('.//spine[@lane="-2"]').get("offset") == f"{start + 1}s"
+    for tl in (timeline, read_from_string(out)):
+        stack = tl.tracks[0][0] if parent == "sync-clip" else tl.tracks
+        assert _start(stack[1], stack[1][-1]) == 2
+        assert _start(stack[2], stack[2][-2]) == 1
+    _assert_valid_dtd(out, "1.14")
+
+
+def test_downgrade_drops_only_unsupported_smart_collection_properties():
+    source = """<fcpxml version="1.14"><library><smart-collection name="Query" match="all">
+        <match-property key="cinematic" rule="is" value="1"/>
+        <match-property key="projection" rule="is" value="1"/>
+        <match-property key="scene" rule="is" value="4"/>
+        <match-property key="stereoscopic" rule="is" value="1"/>
+    </smart-collection></library></fcpxml>"""
+    out = write_to_string(read_from_string(source), "1.8")
+    matches = ET.fromstring(out).findall(".//smart-collection/match-property")
+    assert [(m.get("key"), m.get("value")) for m in matches] == [("scene", "4")]
+    _assert_valid_dtd(source, "1.14")
+    _assert_valid_dtd(out, "1.8")
+
+
+@pytest.mark.parametrize("leading", [True, False])
+def test_abutting_anchor_keeps_connected_edge_transition(leading):
+    clip = '<audio ref="a" name="Faded" duration="2s"/>'
+    other = '<audio ref="a" lane="-1" name="Other" offset="0s" duration="2s"/>'
+    fade = '<transition duration="1s" offset="{}s"/>'.format(0 if leading else 1)
+    spine = '<spine lane="-1" offset="0s">{}</spine>'.format(fade + clip if leading else clip + fade)
+    parts = (other, spine) if leading else (spine, other)
+    timeline = read_from_string(_project("".join(f'<gap duration="2s">{part}</gap>' for part in parts)))
+    documents = []
+    for _ in range(2):
+        out = write_to_string(timeline)
+        documents.append(out)
+        primary = _project_spine(out)
+        assert primary.find('gap/clip[@name="Other"]').get("lane") == "-1"
+        nested = primary.find("gap/spine")
+        assert [c.tag for c in nested] == (["transition", "clip"] if leading else ["clip", "transition"])
+        timeline = read_from_string(out)
+        assert len(timeline.audio_tracks()) == 2
+        track, transition = next((t, c) for t in timeline.audio_tracks() for c in t if isinstance(c, otio.schema.Transition))
+        assert (_start(track, transition), transition.in_offset.to_seconds(), transition.out_offset.to_seconds()) == (
+            (2, 0, 1) if leading else (1, 1, 0)
+        )
+    for doc in documents:
+        _assert_valid_dtd(doc, "1.14")
+
+
+def test_abutting_connected_spines_do_not_merge_at_cut():
+    timeline = read_from_string(_project("""
+        <gap duration="4s">
+            <spine lane="1" offset="0s"><video ref="v" duration="1s"/><video ref="v" duration="1s"/></spine>
+            <spine lane="1" offset="2s"><video ref="v" duration="1s"/><video ref="v" duration="1s"/></spine>
+        </gap>"""))
+    out = write_to_string(timeline)
+    assert [(s.get("offset"), len(s)) for s in _project_spine(out).findall("gap/spine")] == [("0s", 2), ("2s", 2)]
+    _assert_valid_dtd(out, "1.14")
+
+
+def test_connected_spine_fractional_cut_does_not_create_a_gap_after_transition():
+    # Episode 5 has subframe audio cuts more than 1,200s into the timeline.
+    timeline = read_from_string(_project("""
+        <gap duration="1260s"><spine lane="-2" offset="31251/25s">
+            <audio ref="a" duration="583393/180000s"/>
+            <transition offset="489793/180000s" duration="1s"/>
+            <audio ref="a" duration="1280579/360000s"/>
+        </spine></gap>"""))
+    out = write_to_string(timeline)
+    first, fade, second = _project_spine(out).find("gap/spine")
+    assert fade.get("offset") == "489793/180000s"
+    assert first.get("duration") == second.get("offset") == "583393/180000s"
+    roundtrip = read_from_string(out)
+    assert [type(c) for c in roundtrip.audio_tracks()[0]] == [
+        otio.schema.Gap, otio.schema.Clip, otio.schema.Transition, otio.schema.Clip
+    ]
+    _assert_valid_dtd(out, "1.14")
+
+
+def test_same_lane_title_and_audio_keep_independent_track_kinds():
+    timeline = read_from_string(_project("""
+        <gap duration="6s">
+            <audio ref="a" lane="-1" offset="0s" name="VO" duration="2s"/>
+            <title ref="fx" lane="-1" offset="2s" name="Caption" duration="3s"><text>Scene</text></title>
+            <audio ref="a" lane="-1" offset="2s" name="Music" duration="4s"/>
+        </gap>"""))
+    for _ in range(3):
+        assert [(t.kind, t.name, c.name, _start(t, c)) for t in timeline.tracks for c in t if isinstance(c, otio.schema.Clip)] == [
+            ("Video", "-1", "Caption", 2), ("Audio", "-1", "VO", 0), ("Audio", "-1", "Music", 2)
+        ]
+        out = write_to_string(timeline)
+        timeline = read_from_string(out)
+    _assert_valid_dtd(out, "1.14")
+
+
+_AV_ASSET = """<asset id="av" format="fmt" duration="20s" hasVideo="1" hasAudio="1">
+    <media-rep src="file:///av.mov"/></asset>"""
+
+
+def test_video_only_selection_ignores_disabled_split_audio_extent():
+    source = _project('<asset-clip ref="av" srcEnable="video" duration="5s" audioStart="6s" audioDuration="5s"/>', _AV_ASSET)
+    out = write_to_string(read_from_string(source))
+    seq = ET.fromstring(out).find("project/sequence")
+    assert seq.get("duration") == "5s"
+    clip = seq.find("spine/clip")
+    assert {"audioStart", "audioDuration"}.isdisjoint(clip.attrib)
+    assert clip.find("video") is not None and clip.find("audio") is None
+    _assert_valid_dtd(out, "1.14")
+
+
+@pytest.mark.parametrize("version", SUPPORTED_VERSIONS)
+def test_asset_clip_keeps_both_enabled_components(version):
+    source = _project("""
+        <asset-clip ref="av" duration="2s" videoRole="Picture" audioRole="Dialogue"/>
+        <asset-clip ref="av" duration="2s" srcEnable="all" start="3s"/>
+        <asset-clip ref="av" duration="2s" srcEnable="audio"/>
+        """, _AV_ASSET)
+    out = write_to_string(read_from_string(source), version)
+    first, second, audio = ET.fromstring(out).find(".//project/sequence/spine")
+    for clip in (first, second):
+        assert clip.find("video").get("ref") == clip.find("audio").get("ref") == "av"
+    assert first.find("video").get("role") == "Picture"
+    assert first.find("audio").get("role") == "Dialogue"
+    assert audio.find("audio").get("ref") == "av" and audio.find("video") is None
+    _assert_valid_dtd(out, version)
+
+
+def test_cleared_and_unresolved_data_locators_are_removed():
+    source = _project("""
+        <asset-clip ref="v" duration="2s"><adjust-cinematic aperture="2.8" dataLocator="loc"/></asset-clip>
+        <asset-clip ref="v" duration="2s"><adjust-cinematic dataLocator="loc"/></asset-clip>
+        <audition><asset-clip ref="v" duration="1s"/>
+            <asset-clip ref="v" duration="1s"><adjust-cinematic dataLocator="missing"/></asset-clip>
+        </audition>""", '<locator id="loc" url="file:///cinematic"/>')
+    timeline = read_from_string(source)
+    timeline.tracks[0][0].effects[0].metadata[META_NAMESPACE]["locator_xml"] = ""
+    out = write_to_string(timeline)
+    root = ET.fromstring(out)
+    cleared, valid, unresolved = root.iter("adjust-cinematic")
+    assert cleared.attrib == {"aperture": "2.8"}
+    assert valid.get("dataLocator") == root.find("resources/locator").get("id")
+    assert "dataLocator" not in unresolved.attrib
+    _assert_valid_dtd(out, "1.14")
+
+
+@pytest.mark.parametrize("version", ["1.3", "1.4", "1.5", "1.6", "1.14"])
+def test_mutually_exclusive_equalizers_keep_first_supported_choice(version):
+    eq = '<adjust-EQ mode="flat"/><adjust-matchEQ><data>abc</data></adjust-matchEQ>'
+    if version in {"1.3", "1.4", "1.5"}:
+        host = "clip"
+        content = eq
+    else:
+        host = "audio-channel-source"
+        content = f'<audio-channel-source srcCh="1">{eq}</audio-channel-source>'
+    source = _project(f'<asset-clip ref="a" duration="1s">{content}</asset-clip>')
+    out = write_to_string(read_from_string(source), version)
+    parent = ET.fromstring(out).find(f".//{host}")
+    assert [c.tag for c in parent if c.tag.startswith("adjust-")] == ["adjust-EQ"]
+    _assert_valid_dtd(out, version)
+
+
+def test_legacy_multicam_bare_transition_gets_effect_reference():
+    media = _MC.replace("</mc-angle>", '<transition offset="1s" duration="1s"/></mc-angle>')
+    timeline = read_from_string(_project('<mc-clip ref="m" duration="2s"/>', media))
+    out = write_to_string(timeline, "1.2")
+    root = ET.fromstring(out)
+    ref = root.find(".//mc-angle/transition").get("ref")
+    assert ref and root.find(f'.//resources/effect[@id="{ref}"]').get("name") == "Cross Dissolve"
+    _assert_valid_dtd(out, "1.2")
+
+
+def test_unnamed_multicam_media_is_reused_despite_clip_name():
+    media = _MC.replace(' name="Multi"', "")
+    out = write_to_string(read_from_string(_project('<mc-clip name="Camera" ref="m" duration="2s"/>', media)))
+    root = ET.fromstring(out)
+    assert [m.get("id") for m in root.findall("resources/media")] == [root.find(".//mc-clip").get("ref")]
+    _assert_valid_dtd(out, "1.14")
+
+
+def test_repeated_compound_without_uid_shares_only_unchanged_sequence():
+    media = """<media id="m"><sequence format="fmt"><spine>
+        <asset-clip ref="v" name="Inner" duration="10s"/>
+    </spine></sequence></media>"""
+    timeline = read_from_string(_project("""
+        <ref-clip ref="m" name="First" duration="2s"/>
+        <ref-clip ref="m" name="Second" start="3s" duration="2s"/>""", media))
+    out = write_to_string(timeline)
+    assert len(ET.fromstring(out).findall("resources/media")) == 1
+    assert [c.get("ref") for c in _project_spine(out)] == ["m", "m"]
+    timeline.tracks[0][1][0][0].name = "Edited"
+    edited = write_to_string(timeline)
+    assert len({c.get("ref") for c in _project_spine(edited)}) == 2
+    assert [c.get("name") for c in ET.fromstring(edited).findall("resources/media/sequence/spine/clip")] == ["Inner", "Edited"]
+    _assert_valid_dtd(out, "1.14")
+    _assert_valid_dtd(edited, "1.14")
+
+
+def test_sync_clip_unlaned_spine_offset_and_laned_start_fallback():
+    timeline = read_from_string(_project("""
+        <sync-clip duration="5s">
+            <spine offset="2s"><asset-clip ref="v" name="Delayed" duration="3s"/></spine>
+        </sync-clip>
+        <sync-clip start="3600s" duration="5s">
+            <audio lane="-1" name="Mic" ref="a" offset="3601s" duration="4s"/>
+        </sync-clip>"""))
+    out = write_to_string(timeline)
+    for tl in (timeline, read_from_string(out)):
+        delayed, laned = tl.tracks[0]
+        assert delayed[0][-1].name == "Delayed" and _start(delayed[0], delayed[0][-1]) == 2
+        assert laned[0][0].duration().to_seconds() == 5
+        assert laned[1][-1].name == "Mic" and _start(laned[1], laned[1][-1]) == 1
+    _assert_valid_dtd(out, "1.14")

@@ -327,6 +327,9 @@ def _clamp_time_range(start, duration, bound_start=None, bound_end=None):
     )
 
 
+_ChildRule = namedtuple("_ChildRule", "rank limit optional choices")
+
+
 def _child_rules(model):
     """Compile an Expat content model into stable sort keys and occurrence limits.
 
@@ -335,16 +338,22 @@ def _child_rules(model):
     """
     rules = {}
 
-    def visit(node, position=(), repeat=False, grouped=False):
+    def visit(node, position=(), repeat=False, grouped=False, optional=False, choices=()):
         kind, quantifier, name, children = node
         repeat = repeat or quantifier in (expat.model.XML_CQUANT_REP, expat.model.XML_CQUANT_PLUS)
+        optional = optional or quantifier in (expat.model.XML_CQUANT_REP, expat.model.XML_CQUANT_OPT)
         if name:
-            rank, limit = rules.get(name, (position, 0))
-            rules[name] = (rank, None if repeat or limit is None else limit + 1)
+            previous = rules.get(name, _ChildRule(position, 0, True, ()))
+            limit = None if repeat or previous.limit is None else previous.limit + 1
+            rules[name] = _ChildRule(previous.rank, limit, optional and previous.optional, choices)
         else:
             grouped = grouped or repeat or kind != expat.model.XML_CTYPE_SEQ
             for index, child in enumerate(children):
-                visit(child, position if grouped else position + (index,), repeat, grouped)
+                branches = choices
+                if kind == expat.model.XML_CTYPE_CHOICE and not repeat:
+                    # A selected branch can itself repeat (e.g. event*).
+                    branches += ((position, index),)
+                visit(child, position if grouped else position + (index,), repeat, grouped, optional, branches)
     visit(model)
     return rules
 
@@ -393,12 +402,17 @@ def _reorder_fcpx_children(element, version):
             node[:] = sorted(node, key=lambda child: ranks.get(child.tag, ((999,), None))[0])
 
 
+def _asset_clip_has_av(attrs, asset):
+    return (attrs.get("srcEnable", "all") == "all"
+            and asset.get("hasVideo") == "1" and asset.get("hasAudio") == "1")
+
+
 def _normalize_document(root, version):
     """Apply the target declarations to authored and opaque XML alike."""
     models, attributes, empty = _dtd_rules(version)
     assets = {node.get("id"): node for node in root.iter("asset")}
 
-    def normalize(node):
+    def normalize(node, optional=False):
         tag = node.tag
         allowed = attributes.get(tag, {})
         if tag == "timept":
@@ -417,6 +431,8 @@ def _normalize_document(root, version):
                 elif key == "frameSampling" and value.startswith("optical-flow") and "optical-flow" in choices:
                     node.set(key, "optical-flow")
                 elif required and default is None:
+                    if optional:
+                        return False
                     raise ValueError(f"Invalid {tag}/@{key} for FCPXML {version}: {value!r}")
                 else:
                     del node.attrib[key]
@@ -428,6 +444,7 @@ def _normalize_document(root, version):
                 descendant.attrib.pop("tracking", None)
         rules = models[tag]
         counts = {}
+        selected = {}
         kept = []
         for child in node:
             if child.tag == "asset-clip" and "asset-clip" not in rules and "clip" in rules:
@@ -440,26 +457,32 @@ def _normalize_document(root, version):
                 )
                 component_attrs = {"ref": ref, "duration": child.get("duration")}
                 child.insert(0, ElementTree.Element("audio" if audio else "video", component_attrs))
-            if child.tag == "transition" and "ref" in attributes["transition"] and not child.get("ref"):
-                for effect in child:
-                    if effect.tag in {"filter-video", "filter-audio"}:
-                        child.set("ref", effect.get("ref"))
-                        break
+                if asset is not None and _asset_clip_has_av(child.attrib, asset):
+                    child.insert(1, ElementTree.Element("audio", component_attrs))
+                if child.get("srcEnable") == "video":
+                    child.attrib.pop("audioStart", None)
+                    child.attrib.pop("audioDuration", None)
             if child.tag in {"filter-video", "filter-audio"} and "filter" in rules:
                 child.tag = "filter"
             if child.tag not in rules:
                 continue
-            limit = rules[child.tag][1]
-            counts[child.tag] = counts.get(child.tag, 0) + 1
-            if limit is not None and counts[child.tag] > limit:
+            rule = rules[child.tag]
+            count = counts.get(child.tag, 0)
+            if rule.limit is not None and count >= rule.limit:
                 continue
-            normalize(child)
+            if any(selected.get(group, branch) != branch for group, branch in rule.choices):
+                continue
+            if not normalize(child, rule.optional):
+                continue
+            counts[child.tag] = count + 1
+            selected.update(rule.choices)
             kept.append(child)
         node[:] = kept
         # Removing the final child can leave indentation behind, which
         # counts as character content even in an EMPTY declaration.
         if tag in empty and node.text and not node.text.strip():
             node.text = None
+        return True
 
     normalize(root)
     _reorder_fcpx_children(root, version)
@@ -1053,8 +1076,7 @@ class FcpxXml:
                 stack.append(track)
         return stack
 
-    @staticmethod
-    def _pack_lane(items):
+    def _pack_lane(self, items):
         """Colour intervals by start time, treating each spine as one unit.
 
         Lane numbers identify positions relative to a parent. Independent
@@ -1063,17 +1085,32 @@ class FcpxXml:
         units = {}
         for entry in items:
             units.setdefault(entry["unit"], []).append(entry)
-        tracks = []
-        ends = []
-        for unit in sorted(units.values(), key=lambda group: group[0]["offset"]):
-            start = unit[0]["offset"]
-            index = next((i for i, end in enumerate(ends) if end <= start), len(tracks))
-            if index == len(tracks):
-                tracks.append([])
-                ends.append(start)
-            tracks[index].extend(unit)
-            ends[index] = max(entry["offset"] + entry["duration"] for entry in unit)
-        return tracks
+        # Classify entire units so gaps and transitions stay with their media.
+        # A title and an audio clip may use the same (even negative) lane.
+        buckets = {otio.schema.TrackKind.Video: [], otio.schema.TrackKind.Audio: []}
+        for unit in units.values():
+            buckets[self._track_kind(unit)].append(unit)
+        for bucket in buckets.values():
+            tracks = []
+            ends = []
+            for unit in sorted(bucket, key=lambda group: group[0]["offset"]):
+                start = unit[0]["offset"]
+                for index, end in enumerate(ends):
+                    # Packing across an edge fade turns it into a crossfade.
+                    if end < start or (end == start and not tracks[index][-1]["transition"]
+                                       and not unit[0]["transition"]):
+                        break
+                else:
+                    index = len(tracks)
+                    tracks.append([])
+                    ends.append(start)
+                if tracks[index] and ends[index] == start:
+                    # Preserve the cut between independent connected storylines
+                    # even when no OTIO gap separates them.
+                    unit[0]["composable"].metadata[META_NAMESPACE]["new_anchor"] = True
+                tracks[index].extend(unit)
+                ends[index] = max(entry["offset"] + entry["duration"] for entry in unit)
+            yield from tracks
 
     def _element_duration_seconds(self, element):
         if element.tag == "audition":
@@ -1342,14 +1379,22 @@ class FcpxXml:
         copied_spine = ElementTree.SubElement(fake_sequence, "spine")
         anchors = []
         cursor = _seconds(element, "tcStart")
+        origin = None
         for child in element:
             if child.tag not in STORY_ITEM_TAGS and child.tag != "spine":
                 continue
             if _lane(child):
                 anchors.append(copy.deepcopy(child))
                 continue
+            if child.tag == "spine":
+                spine_origin = _seconds(child, "offset", cursor)
+                if "offset" in child.attrib and not len(copied_spine):
+                    origin = cursor
+                cursor = spine_origin
             for original in (child if child.tag == "spine" else [child]):
                 part = copy.deepcopy(original)
+                if child.tag == "spine" and "offset" in child.attrib and "offset" in part.attrib:
+                    part.set("offset", _signed_fraction_to_fcpx_time(spine_origin + _seconds(part, "offset")))
                 if part.tag != "transition":
                     offset = _seconds(part, "offset", cursor)
                     part.set("offset", _signed_fraction_to_fcpx_time(offset))
@@ -1358,7 +1403,7 @@ class FcpxXml:
 
         targets = [child for child in copied_spine if child.tag != "transition"]
         if not targets and anchors:
-            start = _seconds(element, "tcStart")
+            start = _seconds(element, "tcStart", _seconds(element, "start"))
             end = max(_seconds(child, "offset") + self._sync_child_extent(child) for child in anchors)
             targets.append(ElementTree.SubElement(copied_spine, "gap", {
                 "offset": _signed_fraction_to_fcpx_time(start),
@@ -1373,7 +1418,8 @@ class FcpxXml:
             child.set("offset", _signed_fraction_to_fcpx_time(local))
             target.append(child)
         if targets:
-            origin = _seconds(element, "tcStart", min(_seconds(part, "offset") for part in targets))
+            if origin is None:
+                origin = _seconds(element, "tcStart", min(_seconds(part, "offset") for part in targets))
             fake_sequence.set("tcStart", _signed_fraction_to_fcpx_time(origin))
 
         temp_map = {
@@ -2059,6 +2105,7 @@ class FcpxOtio:
         self.asset_ids = {}
         self.effect_ids = {}
         self.media_ids = {}
+        self.compound_ids = {}
         self.locator_ids = {}
         self.preserved_resources = {}
         self.text_style_id_count = 0
@@ -2082,6 +2129,16 @@ class FcpxOtio:
             raise TypeError("Unsupported OTIO root type for fcpxml adapter.")
 
         _strip_primary_story_lanes(self.fcpx_xml)
+        if _version_at_most(self.fcpxml_version, LEGACY_TRANSITION_VERSION_MAX):
+            # Raw transitions in preserved media bypass _element_for_transition.
+            # Allocate their resources before normalizing the resources subtree.
+            for transition in self.fcpx_xml.iter("transition"):
+                if not transition.get("ref"):
+                    ref = next((f.get("ref") for f in transition
+                                if f.tag in {"filter-video", "filter-audio"} and f.get("ref")), None)
+                    transition.set("ref", ref or self._ensure_effect_resource(
+                        "Cross Dissolve", {"uid": _DISSOLVE_EFFECT_UID}
+                    ))
         _normalize_document(self.fcpx_xml, self.fcpxml_version)
         self._resolve_document_ids()
         _sanitize_xml_tree(self.fcpx_xml)
@@ -2404,10 +2461,12 @@ class FcpxOtio:
         segments = []
         current_segment = []
         for item in items:
-            if isinstance(item, otio.schema.Gap):
+            gap = isinstance(item, otio.schema.Gap)
+            if gap or item.metadata.get(META_NAMESPACE, {}).get("new_anchor"):
                 if current_segment:
                     segments.append(current_segment)
                     current_segment = []
+            if gap:
                 continue
             current_segment.append(item)
         if current_segment:
@@ -2495,6 +2554,9 @@ class FcpxOtio:
             )
 
         nested_spine = self._find_or_create_nested_spine(parent_element, lane_id, seq_anchor)
+        # Segments contain no gaps. Build local cuts from the serialized
+        # durations so subtracting large timeline times cannot invent a gap.
+        cursor = Fraction(0)
         for item in segment:
             item_element = self._element_for_track_item(
                 item,
@@ -2502,15 +2564,12 @@ class FcpxOtio:
                 track_kind=track.kind,
             )
             item_element.attrib.pop("lane", None)
-            self._set_storyline_child_offset(
-                item_element,
-                item,
-                track,
-                parent_element,
-                anchor_start,
-                default_format_id,
-                local_to_anchor=True,
-            )
+            if isinstance(item, otio.schema.Transition):
+                offset = cursor - _rational_fraction(item.in_offset)
+            else:
+                offset = cursor
+                cursor += self._element_duration_seconds(item_element)
+            item_element.set("offset", _fraction_to_fcpx_time(offset))
             nested_spine.append(item_element)
 
     @staticmethod
@@ -2585,33 +2644,6 @@ class FcpxOtio:
                 break
         return fallback if fallback is not None else first_candidate
 
-    def _set_storyline_child_offset(
-        self,
-        item_element,
-        item,
-        track,
-        parent_element,
-        anchor_start,
-        default_format_id,
-        local_to_anchor=False,
-    ):
-        absolute_start = self._track_item_start(track, item)
-        if isinstance(item, otio.schema.Transition) and absolute_start < anchor_start:
-            absolute_start = anchor_start
-        if local_to_anchor:
-            # Connected spine children are timed from the spine anchor, which is 0s.
-            relative = absolute_start - anchor_start
-            if relative.value < 0:
-                relative = otio.opentime.RationalTime(0, relative.rate or absolute_start.rate)
-            item_element.set("offset", from_rational_time(relative))
-            return
-        self._set_relative_offset(
-            item_element,
-            absolute_start,
-            parent_element,
-            default_format_id,
-        )
-
     def _find_parent_element(self, spine_element, absolute_start, default_format_id):
         del default_format_id
         target = (
@@ -2644,7 +2676,7 @@ class FcpxOtio:
                 if isinstance(anchor_start, Fraction)
                 else self._track_to_sequence_seconds(anchor_start)
             )
-            offset = _fraction_to_fcpx_time(seq_anchor - parent_offset + target_start)
+            offset = _signed_fraction_to_fcpx_time(seq_anchor - parent_offset + target_start)
         nested_spine = ElementTree.Element(
             "spine",
             {
@@ -2706,14 +2738,7 @@ class FcpxOtio:
         if item_element.tag not in LANE_CAPABLE_TAGS:
             return
         item_element.set("lane", str(lane_id))
-        self._set_storyline_child_offset(
-            item_element,
-            item,
-            track,
-            parent_element,
-            anchor_start,
-            default_format_id,
-        )
+        self._set_relative_offset(item_element, anchor_start, parent_element, default_format_id)
         self._insert_anchored_child(self._anchor_target_element(parent_element), item_element)
 
     def _insert_primary_gap(self, spine_element, start, duration, default_format_id, rate=None):
@@ -2892,7 +2917,7 @@ class FcpxOtio:
         parent_offset = _to_fraction_seconds(parent_element.get("offset", "0s"))
         target_start = _to_fraction_seconds(target.get("start", "0s"))
         seq_start = self._track_to_sequence_seconds(absolute_start)
-        item_element.set("offset", _fraction_to_fcpx_time(seq_start - parent_offset + target_start))
+        item_element.set("offset", _signed_fraction_to_fcpx_time(seq_start - parent_offset + target_start))
 
     def _element_for_collection_item(self, item, top_level=False):
         if isinstance(item, otio.schema.Timeline):
@@ -3147,6 +3172,8 @@ class FcpxOtio:
             },
         )
         for key in ("audioStart", "audioDuration", "tcStart", "tcFormat", "modDate"):
+            if key in {"audioStart", "audioDuration"} and attrs.get("srcEnable") == "video":
+                continue
             if key in attrs:
                 element.set(key, attrs[key])
         available_range = self._available_range_for_clip(clip)
@@ -3168,12 +3195,18 @@ class FcpxOtio:
         if available_range.start_time.value != 0:
             child_attrs["start"] = media_start
         if not self._append_components(element, story, ref_id, duration):
-            for key in ("srcCh", "outCh", "srcID", "role"):
-                if key in attrs:
-                    child_attrs[key] = attrs[key]
-            if child_tag + "Role" in attrs:
-                child_attrs["role"] = attrs[child_tag + "Role"]
-            ElementTree.SubElement(element, child_tag, child_attrs)
+            tags = [child_tag]
+            if story_tag == "asset-clip":
+                asset = clip.media_reference.metadata.get(META_NAMESPACE, {}).get("asset", {}).get("attrs", {})
+                if _asset_clip_has_av(attrs, asset):
+                    tags = ["video", "audio"]
+            for tag in tags:
+                component = ElementTree.SubElement(element, tag, child_attrs)
+                for key in ("srcCh", "outCh", "srcID", "role"):
+                    if key in attrs:
+                        component.set(key, attrs[key])
+                if tag + "Role" in attrs:
+                    component.set("role", attrs[tag + "Role"])
         self._append_common_children(element, clip, track_kind=effective_kind)
         return element
 
@@ -3264,6 +3297,9 @@ class FcpxOtio:
                 .get("attrs", {})
             )
         attrs = {**story_attrs, **asset_clip_attrs}
+        if attrs.get("srcEnable") == "video":
+            attrs.pop("audioStart", None)
+            attrs.pop("audioDuration", None)
         if clip.name:
             attrs["name"] = clip.name
         else:
@@ -3800,6 +3836,7 @@ class FcpxOtio:
                 tag,
                 dict(fcpx_meta.get("attrs", {})),
             )
+            adjust_element.attrib.pop("dataLocator", None)
             if fcpx_meta.get("locator_xml"):
                 adjust_element.set("dataLocator", self._ensure_locator_resource(fcpx_meta["locator_xml"]))
             params_xml = fcpx_meta.get("params_xml")
@@ -3904,6 +3941,16 @@ class FcpxOtio:
         media_attrs = dict(stack.metadata.get(META_NAMESPACE, {}).get("media", {}).get("attrs", {}))
         preserved_media_id = media_attrs.pop("id", "")
         preserved_uid = media_attrs.get("uid", "")
+        sequence = None
+        if preserved_media_id and not preserved_uid:
+            # References have independent trims and display names. Share the
+            # resource only while their underlying sequences still agree.
+            self.used_resource_ids.add(preserved_media_id)
+            sequence = self._stack_to_sequence(stack)
+            key = (preserved_media_id, tuple(sorted(media_attrs.items())), _resource_signature(sequence))
+            if key in self.compound_ids:
+                self.media_ids[id(stack)] = self.compound_ids[key]
+                return self.compound_ids[key]
         media_id = preserved_media_id or self._resource_id_generator()
         existing_media = self._resource_with_id(media_id)
         if existing_media is not None:
@@ -3917,10 +3964,15 @@ class FcpxOtio:
                 return media_id
             media_id = self._resource_id_generator()
         media_attrs["id"] = media_id
-        media_attrs.setdefault("name", stack.name)
+        if not preserved_media_id:
+            media_attrs.setdefault("name", stack.name)
         self.used_resource_ids.add(media_id)
         media_element = ElementTree.SubElement(self._ensure_resource_element(), "media", media_attrs)
-        media_element.append(self._stack_to_sequence(stack))
+        if sequence is None:
+            sequence = self._stack_to_sequence(stack)
+        else:
+            self.compound_ids[key] = media_id
+        media_element.append(sequence)
         self.media_ids[id(stack)] = media_id
         return media_id
 
@@ -3939,7 +3991,7 @@ class FcpxOtio:
             if (
                 existing_media.tag == "media"
                 and (not preserved_uid or existing_media.get("uid") == preserved_uid)
-                and existing_media.get("name", "") == media_attrs.get("name", clip.name)
+                and existing_media.get("name", "") == media_attrs.get("name", "")
             ):
                 self.media_ids[id(clip)] = media_id
                 self.used_resource_ids.add(media_id)
@@ -4338,7 +4390,7 @@ class FcpxOtio:
         have its own copy of a definition, even when the reference comes first.
         """
         scopes = {}
-        defaults = {}
+        defaults = {("locator", loc.get("id")): loc.get("id") for loc in self.fcpx_xml.findall(".//resources/locator")}
         definitions = {"project", "tracking-shape", "text-style-def"}
         hosts = STORY_ITEM_TAGS | {"caption", "project"}
 
@@ -4367,7 +4419,7 @@ class FcpxOtio:
             if node in scopes:
                 scope = scope.copy()
                 scope.update(scopes[node])
-            for attr, tag in (("projectRef", "project"), ("tracking", "tracking-shape"),
+            for attr, tag in (("projectRef", "project"), ("tracking", "tracking-shape"), ("dataLocator", "locator"),
                               ("ref", "text-style-def")):
                 if attr not in node.attrib or (attr == "ref" and node.tag != "text-style"):
                     continue
