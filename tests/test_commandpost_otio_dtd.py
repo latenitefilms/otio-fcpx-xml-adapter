@@ -820,7 +820,7 @@ def test_pause_fest_roundtrip_keeps_primary_duration():
     assert _negative_primary_offsets(rewritten) == []
 
 
-def test_rebooted_roundtrip_keeps_five_spine_gaps():
+def test_rebooted_roundtrip_preserves_overlapping_parent_relative_audio():
     path = SAMPLE_DIR / "rebooted_edit_1.v1.8.fcpxml"
     original, rewritten, roundtrip = _roundtrip_xml(path)
     before = _primary_video(_timelines(original)[0])
@@ -833,22 +833,18 @@ def test_rebooted_roundtrip_keeps_five_spine_gaps():
     ]
     assert len(substantial_video) == 3
     assert abs(after.duration().to_seconds() - 764.32) < 1e-4
-    before_audio = next(
-        track for track in _timelines(original)[0].tracks
-        if track.kind == otio.schema.TrackKind.Audio
-    )
-    after_audio = next(
-        track for track in _timelines(roundtrip)[0].tracks
-        if track.kind == otio.schema.TrackKind.Audio
-    )
-    assert _gap_count(before_audio) == 5
-    assert abs(before_audio.duration().to_seconds() - 824.2643) < 1e-4
-    substantial = [
-        item for item in after_audio
-        if isinstance(item, otio.schema.Gap) and item.duration().to_seconds() > 1e-3
-    ]
-    assert len(substantial) == 5
-    assert abs(after_audio.duration().to_seconds() - 824.2643) < 1e-4
+    for timeline in (_timelines(original)[0], _timelines(roundtrip)[0]):
+        assert timeline.duration().to_seconds() == pytest.approx(764.32, abs=1e-6)
+        audio = [track for track in timeline.audio_tracks() if track.name == "-1"]
+        assert len(audio) >= 2
+        assert max(track.duration().to_seconds() for track in audio) == pytest.approx(764.316551, abs=1e-6)
+        starts = {
+            item.name: track.trimmed_range_of_child(item).start_time.to_seconds()
+            for track in audio for item in track if isinstance(item, otio.schema.Clip)
+        }
+        assert starts["Elevator Music"] == pytest.approx(103.60)
+        assert starts["Room Tone 1"] == pytest.approx(139.64)
+    assert _fcpx_seconds(ET.fromstring(rewritten).find(".//project/sequence").get("duration")) == Fraction("764.32")
     assert _negative_primary_offsets(rewritten) == []
 
 

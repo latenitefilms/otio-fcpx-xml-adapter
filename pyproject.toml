@@ -44,6 +44,10 @@ Tracker = "https://github.com/OpenTimelineIO/otio-fcpx-xml-adapter/issues"
 [project.entry-points."opentimelineio.plugins"]
 otio_fcpxml_adapter = "otio_fcpxml_adapter"
 
+# The writer uses the same versioned declarations as the validation suite.
+[tool.hatch.build.targets.wheel.force-include]
+"tests/sample_data/DTDs" = "otio_fcpxml_adapter/DTDs"
+
 [tool.hatch.build.targets.sdist]
 # Ensure the sdist includes a setup.py for older pip versions
 support-legacy = true
