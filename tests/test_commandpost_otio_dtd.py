@@ -125,7 +125,8 @@ def _xmllint(xml_string, version="1.14"):
             check=False,
         )
     finally:
-        temp_path.unlink(missing_ok=True)
+        if temp_path.exists():
+            temp_path.unlink()
 
 
 def assert_dtd_valid(*xml_strings, version="1.14"):
@@ -692,20 +693,21 @@ def _gap_count(track):
 
 def _direct_spine_gaps(xml_string):
     root = ET.fromstring(xml_string)
-    return [
-        sum(child.tag == "gap" for child in list(sequence.find("./spine") or []))
-        for sequence in root.findall(".//sequence")
-        if sequence.find("./spine") is not None
-    ]
+    gaps = []
+    for sequence in root.findall(".//sequence"):
+        spine = sequence.find("./spine")
+        if spine is not None:
+            gaps.append(sum(child.tag == "gap" for child in list(spine)))
+    return gaps
 
 
 @pytest.mark.parametrize(
     ("filename", "item_counts"),
     (
-        ("fcpx_project.fcpxml", (20,)),
-        ("fcpx_event.fcpxml", (20, 20)),
-        ("fcpx_library.fcpxml", (20, 20)),
-        ("puma_director_selects.v1.8.fcpxml", (65,)),
+        ("fcpx_project.fcpxml", (14,)),
+        ("fcpx_event.fcpxml", (14, 14)),
+        ("fcpx_library.fcpxml", (14, 14)),
+        ("puma_director_selects.v1.8.fcpxml", (53,)),
     ),
 )
 def test_roundtrip_does_not_invent_primary_gaps(filename, item_counts):
@@ -795,29 +797,54 @@ def test_pause_fest_roundtrip_keeps_primary_duration():
     original, rewritten, roundtrip = _roundtrip_xml(path)
     before = _primary_video(_timelines(original)[0])
     after = _primary_video(_timelines(roundtrip)[0])
-    assert len(list(before)) == 5
-    assert _gap_count(before) == 0
-    assert abs(before.duration().to_seconds() - 75.84) < 1e-4
-    assert len(list(after)) == 5
-    assert _gap_count(after) == 0
-    assert abs(after.duration().to_seconds() - 75.84) < 1e-4
+    assert len(list(before)) == 3
+    assert _gap_count(before) == 1
+    assert abs(before.duration().to_seconds() - 75.80) < 1e-4
+    assert len(list(after)) == 3
+    assert _gap_count(after) == 1
+    assert abs(after.duration().to_seconds() - 75.80) < 1e-4
+    before_audio = next(
+        track for track in _timelines(original)[0].tracks
+        if track.kind == otio.schema.TrackKind.Audio
+    )
+    after_audio = next(
+        track for track in _timelines(roundtrip)[0].tracks
+        if track.kind == otio.schema.TrackKind.Audio
+    )
+    assert len(list(before_audio)) == 5
+    assert _gap_count(before_audio) == 0
+    assert abs(before_audio.duration().to_seconds() - 75.84) < 1e-4
+    assert len(list(after_audio)) == 5
+    assert _gap_count(after_audio) == 0
+    assert abs(after_audio.duration().to_seconds() - 75.84) < 1e-4
     assert _negative_primary_offsets(rewritten) == []
 
 
-def test_rebooted_roundtrip_keeps_five_spine_gaps():
+def test_rebooted_roundtrip_preserves_overlapping_parent_relative_audio():
     path = SAMPLE_DIR / "rebooted_edit_1.v1.8.fcpxml"
     original, rewritten, roundtrip = _roundtrip_xml(path)
     before = _primary_video(_timelines(original)[0])
     after = _primary_video(_timelines(roundtrip)[0])
-    assert _gap_count(before) == 5
-    assert abs(before.duration().to_seconds() - 824.2643) < 1e-4
-    # A 1s negative gap was the regression. Ignore sub-frame dust from rate conversion.
-    substantial = [
+    assert _gap_count(before) == 3
+    assert abs(before.duration().to_seconds() - 764.32) < 1e-4
+    substantial_video = [
         item for item in after
         if isinstance(item, otio.schema.Gap) and item.duration().to_seconds() > 1e-3
     ]
-    assert len(substantial) == 5
-    assert abs(after.duration().to_seconds() - 824.2643) < 1e-4
+    assert len(substantial_video) == 3
+    assert abs(after.duration().to_seconds() - 764.32) < 1e-4
+    for timeline in (_timelines(original)[0], _timelines(roundtrip)[0]):
+        assert timeline.duration().to_seconds() == pytest.approx(764.32, abs=1e-6)
+        audio = [track for track in timeline.audio_tracks() if track.name == "-1"]
+        assert len(audio) >= 2
+        assert max(track.duration().to_seconds() for track in audio) == pytest.approx(764.316551, abs=1e-6)
+        starts = {
+            item.name: track.trimmed_range_of_child(item).start_time.to_seconds()
+            for track in audio for item in track if isinstance(item, otio.schema.Clip)
+        }
+        assert starts["Elevator Music"] == pytest.approx(103.60)
+        assert starts["Room Tone 1"] == pytest.approx(139.64)
+    assert _fcpx_seconds(ET.fromstring(rewritten).find(".//project/sequence").get("duration")) == Fraction("764.32")
     assert _negative_primary_offsets(rewritten) == []
 
 
@@ -829,10 +856,10 @@ def test_bullfrog_roundtrip_keeps_scramble_timelines():
     for index in (6, 26):
         before = _primary_video(before_timelines[index])
         after = _primary_video(after_timelines[index])
-        assert len(list(before)) == 9
-        assert abs(before.duration().to_seconds() - 61.36) < 1e-4
-        assert len(list(after)) == 9
-        assert abs(after.duration().to_seconds() - 61.36) < 1e-4
+        assert len(list(before)) == 8
+        assert abs(before.duration().to_seconds() - 30.68) < 1e-4
+        assert len(list(after)) == 8
+        assert abs(after.duration().to_seconds() - 30.68) < 1e-4
     assert _negative_primary_offsets(rewritten) == []
 
 
