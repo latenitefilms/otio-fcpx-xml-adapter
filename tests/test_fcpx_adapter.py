@@ -142,7 +142,13 @@ def _xmllint_result_for_path(path, version):
         pytest.skip("xmllint is required for DTD validation")
 
     return subprocess.run(
-        [xmllint, "--noout", "--dtdvalid", str(dtd_path_for_version(version)), str(path)],
+        [
+            xmllint,
+            "--noout",
+            "--dtdvalid",
+            dtd_path_for_version(version).resolve().as_uri(),
+            str(path),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -158,8 +164,17 @@ def _normalized_validation_errors(stderr):
     return errors
 
 
+def _checked_validation_errors(result):
+    assert "Could not parse DTD" not in result.stderr, result.stderr
+    assert "parser error" not in result.stderr, result.stderr
+    errors = _normalized_validation_errors(result.stderr)
+    if result.returncode != 0:
+        assert errors, f"xmllint failed without validity errors: {result.stderr}"
+    return errors
+
+
 def validation_errors_for_path(path, version):
-    return _normalized_validation_errors(_xmllint_result_for_path(path, version).stderr)
+    return _checked_validation_errors(_xmllint_result_for_path(path, version))
 
 
 def validation_errors_for_string(xml_string, version):
@@ -176,9 +191,10 @@ def validation_errors_for_string(xml_string, version):
     try:
         result = _xmllint_result_for_path(temp_path, version)
     finally:
-        temp_path.unlink(missing_ok=True)
+        if temp_path.exists():
+            temp_path.unlink()
 
-    return _normalized_validation_errors(result.stderr)
+    return _checked_validation_errors(result)
 
 
 def version_for_xml_path(path):
@@ -199,7 +215,8 @@ def assert_valid_for_version(xml_string, version):
     try:
         result = _xmllint_result_for_path(temp_path, version)
     finally:
-        temp_path.unlink(missing_ok=True)
+        if temp_path.exists():
+            temp_path.unlink()
 
     assert result.returncode == 0, result.stderr
 
@@ -1069,12 +1086,14 @@ def test_sample_corpus_roundtrip_does_not_add_new_validation_errors(fixture_path
     roundtrip = read_fcpx_string(xml_string)
     assert roundtrip is not None
 
-    negative_offsets = [
-        child.get("offset")
-        for sequence in ET.fromstring(xml_string).findall(".//sequence")
-        for child in list(sequence.find("./spine") or [])
-        if child.get("lane") is None and (child.get("offset") or "").startswith("-")
-    ]
+    negative_offsets = []
+    for sequence in ET.fromstring(xml_string).findall(".//sequence"):
+        spine = sequence.find("./spine")
+        if spine is None:
+            continue
+        for child in list(spine):
+            if child.get("lane") is None and (child.get("offset") or "").startswith("-"):
+                negative_offsets.append(child.get("offset"))
     assert negative_offsets == []
 
     roundtrip_errors = validation_errors_for_string(xml_string, version)

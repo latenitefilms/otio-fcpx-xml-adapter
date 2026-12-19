@@ -21,22 +21,63 @@ jobs:
       plugin_name: "otio-fcpx-xml-adapter"
 
     strategy:
+      fail-fast: false
       matrix:
-        # Use macos-13 so we'll be on intel hardware and can pull a pre-built wheel
-        # When OTIO has an Apple Silicon build we can switch back to macos-latest for that version
-        os: [ ubuntu-latest, macos-13, windows-latest ]
-        python-version: [ "3.7", "3.8", "3.9", "3.10", "3.11" ]
+        # windows-2022 matches upstream OpenTimelineIO CI: building OTIO main
+        # from source needs ZLIB from vcpkg, and that find_package path breaks
+        # on windows-latest (Windows Server 2025 + VS 2026 + CMake 4.3+).
+        # ubuntu-24.04 because ubuntu-latest (26.04) ships libxml2 2.15, whose
+        # xmllint --dtdvalid no longer prints the individual "validity error"
+        # lines that the DTD regression tests compare.
+        os: [ ubuntu-24.04, macos-latest, windows-2022 ]
+        python-version: [ "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
         otio-version: [ "0.17.0", "main" ]
+        exclude:
+          # OpenTimelineIO 0.17.0 only publishes wheels up to CPython 3.12.
+          - otio-version: "0.17.0"
+            python-version: "3.13"
+          - otio-version: "0.17.0"
+            python-version: "3.14"
+          - otio-version: "0.17.0"
+            python-version: "3.15"
 
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: Install DTD validator
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxml2-utils
+
+      # DTD validation tests are meant to run on Linux with libxml2-utils.
+      # windows-2022 ships Strawberry Perl's xmllint on PATH, which reports
+      # validity errors in a different format, so hide it and let them skip.
+      - name: Hide Strawberry Perl xmllint (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Command xmllint -All -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "Hiding $($_.Source)"
+            Rename-Item $_.Source "$($_.Source).disabled"
+          }
+
+      # OpenTimelineIO main is built from source and links against ZLIB.
+      - name: Install ZLIB (Linux)
+        if: runner.os == 'Linux' && matrix.otio-version == 'main'
+        run: sudo apt-get install -y zlib1g-dev
+
+      - name: Install ZLIB (Windows)
+        if: runner.os == 'Windows' && matrix.otio-version == 'main'
+        shell: pwsh
+        run: |
+          vcpkg install zlib:x64-windows
+          echo "CMAKE_PREFIX_PATH=C:/vcpkg/installed/x64-windows" >> $env:GITHUB_ENV
 
       - name: Install dependencies
         run: |
@@ -44,15 +85,35 @@ jobs:
           if [[ "${{ matrix.otio-version }}" == "main" ]]; then
             pip install "git+https://github.com/AcademySoftwareFoundation/OpenTimelineIO.git"
           else
-            pip install OpenTimelineIO>=${{ matrix.otio-version }} --only-binary :all:
+            pip install "OpenTimelineIO==${{ matrix.otio-version }}" --only-binary :all:
           fi
           pip install flake8 pytest pytest-cov
         shell: bash
+
+      # Python ignores PATH when resolving DLL dependencies of .pyd files,
+      # so put vcpkg's zlib1.dll next to the installed _otio.pyd.
+      - name: Copy ZLIB DLL next to _otio.pyd (Windows)
+        if: runner.os == 'Windows' && matrix.otio-version == 'main'
+        shell: pwsh
+        run: |
+          $target = python -c "import sysconfig, os; print(os.path.join(sysconfig.get_paths()['purelib'], 'opentimelineio'))"
+          Copy-Item "C:/vcpkg/installed/x64-windows/bin/*.dll" "$target/" -ErrorAction Stop
+          Get-ChildItem "$target/*.dll" | ForEach-Object { Write-Host "  $($_.Name)" }
 
       - name: Install Plugin
         run: |
           pip install -e .
         shell: bash
+
+      - name: Verify installed OpenTimelineIO
+        shell: bash
+        env:
+          EXPECTED_OTIO: ${{ matrix.otio-version }}
+        run: |
+          python -c 'import os, opentimelineio as otio
+          expected = os.environ["EXPECTED_OTIO"]
+          print("OpenTimelineIO", otio.__version__)
+          assert expected == "main" or otio.__version__ == expected'
 
       - name: Lint with flake8
         run: |
