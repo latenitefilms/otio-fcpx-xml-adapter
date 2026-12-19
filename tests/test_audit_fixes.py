@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import opentimelineio as otio
 import pytest
 
+from xmllint_support import run_xmllint, validation_errors, xmllint_path
 from otio_fcpxml_adapter.fcpxml import (
     META_NAMESPACE,
     SUPPORTED_VERSIONS,
@@ -40,23 +41,9 @@ def _assert_valid_dtd(xml_string, version):
 
 
 def _validation_errors(xml_string, version):
-    xmllint = shutil.which("xmllint")
-    if not xmllint:
+    if not xmllint_path():
         pytest.skip("xmllint is required for DTD validation")
-    result = subprocess.run(
-        [xmllint, "--noout", "--dtdvalid", _dtd_path(version).resolve().as_uri(), "-"],
-        input=xml_string.encode("utf-8"),
-        capture_output=True,
-        check=False,
-    )
-    stderr = result.stderr.decode("utf-8", errors="replace")
-    assert "Could not parse DTD" not in stderr and "parser error" not in stderr, stderr
-    errors = Counter(
-        line.split("validity error :", 1)[1].strip()
-        for line in stderr.splitlines() if "validity error :" in line
-    )
-    assert not result.returncode or errors, f"xmllint failed without validity errors: {stderr}"
-    return errors
+    return validation_errors(run_xmllint(xml_string, _dtd_path(version)))
 
 
 def _make_clip(name, rate=25, start_frames=0, dur_frames=50, target_url=None):
@@ -1432,14 +1419,14 @@ def test_high_resolution_rates_cleared_notes_and_timing_diagnostics():
 
 def test_validation_counts_and_unexplained_exit(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: "xmllint")
-    messages = b"a.xml:1: validity error : invalid key\nb.xml:42: validity error : invalid key\n"
+    messages = "a.xml:1: validity error : invalid key\nb.xml:42: validity error : invalid key\n"
 
     def failed(*args, **kwargs):
         return subprocess.CompletedProcess([], 1, stderr=messages)
 
     monkeypatch.setattr(subprocess, "run", failed)
     assert _validation_errors("", "1.14") == Counter({"invalid key": 2})
-    messages = b"aborted"
+    messages = "aborted"
     with pytest.raises(AssertionError, match="without validity errors"):
         _validation_errors("", "1.14")
 

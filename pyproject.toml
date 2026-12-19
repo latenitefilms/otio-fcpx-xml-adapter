@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright Contributors to the OpenTimelineIO project
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -13,9 +13,9 @@ authors = [
 ]
 license = { file = "LICENSE.md" }
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "opentimelineio >= 0.17.0"
+    "opentimelineio >= 0.18.1"
 ]
 
 classifiers = [
@@ -27,7 +27,6 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -37,6 +36,13 @@ classifiers = [
     "Natural Language :: English"
 ]
 keywords = ["film", "tv", "editing", "editorial", "edit", "non-linear", "fcpx", "fcpxml", "time", "otio", "otio-adapter"]
+
+[project.optional-dependencies]
+dev = [
+    "flake8 >= 7.5.0",
+    "pytest >= 9.2.0",
+    "pytest-cov >= 7.1.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/OpenTimelineIO/otio-fcpx-xml-adapter"

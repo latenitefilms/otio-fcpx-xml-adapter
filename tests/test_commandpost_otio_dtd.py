@@ -6,15 +6,13 @@
 from fractions import Fraction
 import os
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 from unittest import mock
 import xml.etree.ElementTree as ET
 
 import opentimelineio as otio
 import pytest
 
+from xmllint_support import run_xmllint, xmllint_path
 from otio_fcpxml_adapter.fcpxml import (
     _reorder_fcpx_children,
     read_from_string,
@@ -102,31 +100,15 @@ def _dtd_path(version="1.14"):
 
 
 def _xmllint_available(version="1.14"):
-    return shutil.which("xmllint") is not None and _dtd_path(version).is_file()
+    return xmllint_path() is not None and _dtd_path(version).is_file()
 
 
 def _xmllint(xml_string, version="1.14"):
     """Validate ``xml_string``. Return None when xmllint or the DTD is absent."""
 
-    xmllint = shutil.which("xmllint")
-    dtd = _dtd_path(version)
-    if not xmllint or not dtd.is_file():
+    if not _xmllint_available(version):
         return None
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".fcpxml", delete=False, encoding="utf-8"
-    ) as handle:
-        handle.write(xml_string)
-        temp_path = Path(handle.name)
-    try:
-        return subprocess.run(
-            [xmllint, "--noout", "--dtdvalid", dtd.resolve().as_uri(), str(temp_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
+    return run_xmllint(xml_string, _dtd_path(version))
 
 
 def assert_dtd_valid(*xml_strings, version="1.14"):

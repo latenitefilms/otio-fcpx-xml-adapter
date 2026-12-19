@@ -156,6 +156,18 @@ You can just drag in a file from Finder into Terminal, and Terminal will write o
 
 Simply type `xmllint --dtdvalid`, then drag in the `DTD` file from Finder, and then your `FCPXML` file.
 
+With libxml2 2.15 and newer (for example Homebrew's `libxml2`), `xmllint --dtdvalid` only prints `Document ... does not validate` and no longer lists the individual errors. To see them, add a `DOCTYPE` that points at the DTD to the top of your `FCPXML` file (after the `<?xml ...?>` line), then validate while parsing:
+
+```
+<!DOCTYPE fcpxml SYSTEM "file:///path/to/FCPXMLv1_9.dtd">
+```
+
+```
+xmllint --noout --valid "/path/to/your/file.fcpxml"
+```
+
+This is what the test suite does (see `tests/xmllint_support.py`).
+
 ---
 
 ### Why does FCPXML use Rational Numbers?
@@ -214,11 +226,21 @@ It has a 30 day free trial, and is also available on the Mac App Store.
 
 ---
 
+## Requirements
+
+- Python 3.11 or newer (CI tests 3.11 to 3.15)
+- OpenTimelineIO 0.18.1 or newer (CI tests 0.18.1 and `main`)
+- Optional: `xmllint` from libxml2 for DTD validation in the tests (any version, including 2.15 and newer)
+
+---
+
 ## Testing
 
-Run the test suite with:
+Install the adapter with its development tools, then run flake8 and the test suite:
 
 ```bash
+python3 -m pip install -e ".[dev]"
+python3 -m flake8
 python3 -m pytest -q
 ```
 

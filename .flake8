@@ -6,6 +6,7 @@ exclude =
     build,
     dist,
     *.egg-info,
-    .pytest_cache
+    .pytest_cache,
+    .venv*
 per-file-ignores =
     tests/*.py:E501
