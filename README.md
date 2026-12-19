@@ -156,6 +156,18 @@ You can just drag in a file from Finder into Terminal, and Terminal will write o
 
 Simply type `xmllint --dtdvalid`, then drag in the `DTD` file from Finder, and then your `FCPXML` file.
 
+With libxml2 2.15 and newer (for example Homebrew's `libxml2`), `xmllint --dtdvalid` only prints `Document ... does not validate` and no longer lists the individual errors. To see them, point the file's `DOCTYPE` at the DTD, then validate while parsing. Most `FCPXML` files already have a `<!DOCTYPE fcpxml>` line, so replace it; otherwise add the line straight after the `<?xml ...?>` line:
+
+```
+<!DOCTYPE fcpxml SYSTEM "file:///path/to/FCPXMLv1_9.dtd">
+```
+
+```
+xmllint --noout --valid "/path/to/your/file.fcpxml"
+```
+
+This is what the test suite does (see `tests/xmllint_support.py`).
+
 ---
 
 ### Why does FCPXML use Rational Numbers?
@@ -214,11 +226,25 @@ It has a 30 day free trial, and is also available on the Mac App Store.
 
 ---
 
+## Requirements
+
+- Python 3.11 or newer (CI tests 3.11 to 3.15)
+- OpenTimelineIO 0.18.1 or newer (CI tests 0.18.1 and `main`). OpenTimelineIO 0.18.1 supports Python 3.11 to 3.13. On Python 3.14 and 3.15, use OpenTimelineIO `main` until its next release.
+- Optional: `xmllint` from libxml2 for DTD validation in the tests (any version, including 2.15 and newer)
+
+---
+
 ## Testing
 
-Run the test suite with:
+Install the adapter with its development tools, then run flake8 and the test suite:
 
 ```bash
+# Python 3.14 and 3.15 only: OpenTimelineIO 0.18.1 does not support them yet,
+# so install OpenTimelineIO main first (building it needs CMake and a C++ compiler).
+python3 -m pip install "git+https://github.com/AcademySoftwareFoundation/OpenTimelineIO.git"
+
+python3 -m pip install -e ".[dev]"
+python3 -m flake8
 python3 -m pytest -q
 ```
 

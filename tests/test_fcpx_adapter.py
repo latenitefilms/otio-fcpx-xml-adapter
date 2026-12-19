@@ -2,12 +2,8 @@
 # Copyright Contributors to the OpenTimelineIO project
 
 from pathlib import Path
-from collections import Counter
 import copy
-import re
-import shutil
 import subprocess
-import tempfile
 import textwrap
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -15,6 +11,7 @@ import xml.etree.ElementTree as ET
 import opentimelineio as otio
 import pytest
 
+from xmllint_support import run_xmllint, validation_errors, xmllint_path
 from otio_fcpxml_adapter.fcpxml import (
     META_NAMESPACE,
     SUPPORTED_VERSIONS,
@@ -137,40 +134,13 @@ def dtd_path_for_version(version):
 
 
 def _xmllint_result_for_path(path, version):
-    xmllint = shutil.which("xmllint")
-    if not xmllint:
+    if not xmllint_path():
         pytest.skip("xmllint is required for DTD validation")
-
-    return subprocess.run(
-        [
-            xmllint,
-            "--noout",
-            "--dtdvalid",
-            dtd_path_for_version(version).resolve().as_uri(),
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-def _normalized_validation_errors(stderr):
-    errors = Counter()
-    for line in stderr.splitlines():
-        if "validity error :" not in line:
-            continue
-        errors[re.sub(r"^.*?validity error :\s*", "", line)] += 1
-    return errors
+    return run_xmllint(Path(path), dtd_path_for_version(version))
 
 
 def _checked_validation_errors(result):
-    assert "Could not parse DTD" not in result.stderr, result.stderr
-    assert "parser error" not in result.stderr, result.stderr
-    errors = _normalized_validation_errors(result.stderr)
-    if result.returncode != 0:
-        assert errors, f"xmllint failed without validity errors: {result.stderr}"
-    return errors
+    return validation_errors(result)
 
 
 def validation_errors_for_path(path, version):
@@ -178,23 +148,9 @@ def validation_errors_for_path(path, version):
 
 
 def validation_errors_for_string(xml_string, version):
-    xmllint = shutil.which("xmllint")
-    if not xmllint:
+    if not xmllint_path():
         pytest.skip("xmllint is required for DTD validation")
-
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".fcpxml", delete=False, encoding="utf-8"
-    ) as handle:
-        handle.write(xml_string)
-        temp_path = Path(handle.name)
-
-    try:
-        result = _xmllint_result_for_path(temp_path, version)
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
-
-    return _checked_validation_errors(result)
+    return _checked_validation_errors(run_xmllint(xml_string, dtd_path_for_version(version)))
 
 
 def version_for_xml_path(path):
@@ -202,22 +158,9 @@ def version_for_xml_path(path):
 
 
 def assert_valid_for_version(xml_string, version):
-    xmllint = shutil.which("xmllint")
-    if not xmllint:
+    if not xmllint_path():
         pytest.skip("xmllint is required for DTD validation")
-
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".fcpxml", delete=False, encoding="utf-8"
-    ) as handle:
-        handle.write(xml_string)
-        temp_path = Path(handle.name)
-
-    try:
-        result = _xmllint_result_for_path(temp_path, version)
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
-
+    result = run_xmllint(xml_string, dtd_path_for_version(version))
     assert result.returncode == 0, result.stderr
 
 
