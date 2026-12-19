@@ -26,7 +26,10 @@ jobs:
         # windows-2022 matches upstream OpenTimelineIO CI: building OTIO main
         # from source needs ZLIB from vcpkg, and that find_package path breaks
         # on windows-latest (Windows Server 2025 + VS 2026 + CMake 4.3+).
-        os: [ ubuntu-latest, macos-latest, windows-2022 ]
+        # ubuntu-24.04 because ubuntu-latest (26.04) ships libxml2 2.15, whose
+        # xmllint --dtdvalid no longer prints the individual "validity error"
+        # lines that the DTD regression tests compare.
+        os: [ ubuntu-24.04, macos-latest, windows-2022 ]
         python-version: [ "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
         otio-version: [ "0.17.0", "main" ]
         exclude:
