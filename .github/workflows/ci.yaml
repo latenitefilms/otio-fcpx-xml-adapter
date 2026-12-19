@@ -55,6 +55,18 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxml2-utils
 
+      # DTD validation tests are meant to run on Linux with libxml2-utils.
+      # windows-2022 ships Strawberry Perl's xmllint on PATH, which reports
+      # validity errors in a different format, so hide it and let them skip.
+      - name: Hide Strawberry Perl xmllint (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Command xmllint -All -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "Hiding $($_.Source)"
+            Rename-Item $_.Source "$($_.Source).disabled"
+          }
+
       # OpenTimelineIO main is built from source and links against ZLIB.
       - name: Install ZLIB (Linux)
         if: runner.os == 'Linux' && matrix.otio-version == 'main'
