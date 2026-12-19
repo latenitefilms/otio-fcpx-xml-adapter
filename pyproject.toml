@@ -58,4 +58,4 @@ otio_fcpxml_adapter = "otio_fcpxml_adapter"
 [tool.hatch.build.targets.sdist]
 # Ensure the sdist includes a setup.py for older pip versions
 support-legacy = true
-exclude = [".github"]
+exclude = [".github", ".venv*"]
