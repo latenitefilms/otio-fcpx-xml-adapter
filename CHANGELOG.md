@@ -24,5 +24,5 @@
   version. The shared helper is `tests/xmllint_support.py`.
 - Linux CI runs on `ubuntu-latest` again (it was pinned to `ubuntu-24.04` for
   the libxml2 2.15 change).
-- CI builds the sdist and wheel on every pull request and checks that the
-  wheel bundles the FCPXML DTDs.
+- The test workflow also builds the sdist and wheel and checks that the wheel
+  bundles every FCPXML DTD.

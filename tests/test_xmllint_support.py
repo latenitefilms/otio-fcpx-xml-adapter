@@ -26,6 +26,18 @@ DOCTYPE = b'<!DOCTYPE fcpxml SYSTEM "' + DTD.resolve().as_uri().encode("utf-8") 
             b'\xef\xbb\xbf<?xml version="1.0"?>' + DOCTYPE + b"\n<fcpxml/>",
         ),
         (b'<?xml version="1.0"?>\n<!DOCTYPE fcpxml>\n<fcpxml/>', b'<?xml version="1.0"?>\n' + DOCTYPE + b"\n<fcpxml/>"),
+        (
+            b'<?xml version="1.0"?>\n<!-- <!DOCTYPE fcpxml> -->\n<!DOCTYPE fcpxml>\n<fcpxml/>',
+            b'<?xml version="1.0"?>\n<!-- <!DOCTYPE fcpxml> -->\n' + DOCTYPE + b"\n<fcpxml/>",
+        ),
+        (
+            b'<?xml version="1.0"?>\n<!-- <!DOCTYPE fcpxml> -->\n<fcpxml/>',
+            b'<?xml version="1.0"?>' + DOCTYPE + b"\n<!-- <!DOCTYPE fcpxml> -->\n<fcpxml/>",
+        ),
+        (
+            b'<?xml version="1.0"?>\n<fcpxml><note>&lt;!DOCTYPE fcpxml&gt;</note></fcpxml>',
+            b'<?xml version="1.0"?>' + DOCTYPE + b"\n<fcpxml><note>&lt;!DOCTYPE fcpxml&gt;</note></fcpxml>",
+        ),
     ],
 )
 def test_doctype_points_at_dtd_without_moving_lines(document, expected):

@@ -138,8 +138,9 @@ jobs:
 
       - name: Check the wheel bundles the DTDs
         run: |
-          python -c 'import glob, zipfile
+          python -c 'import glob, pathlib, zipfile
           names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          dtds = [n for n in names if n.startswith("otio_fcpxml_adapter/DTDs/") and n.endswith(".dtd")]
-          print(len(dtds), "DTDs in wheel")
-          assert dtds'
+          bundled = {n.rsplit("/", 1)[1] for n in names if n.startswith("otio_fcpxml_adapter/DTDs/") and n.endswith(".dtd")}
+          expected = {p.name for p in pathlib.Path("tests/sample_data/DTDs").glob("*.dtd")}
+          print(len(bundled), "of", len(expected), "DTDs in wheel")
+          assert expected and bundled == expected, sorted(expected ^ bundled)'

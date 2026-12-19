@@ -19,8 +19,10 @@ import tempfile
 
 
 _XML_DECLARATION = re.compile(rb"^(?:\xef\xbb\xbf)?\s*<\?xml[^>]*\?>")
-_DOCTYPE = re.compile(rb"<!DOCTYPE\s+fcpxml\b[^>\[]*>")
-_DOCTYPE_WITH_SUBSET = re.compile(rb"<!DOCTYPE\s+fcpxml\b[^>]*\[")
+# Everything that may come before the DOCTYPE: a BOM, whitespace, comments
+# and processing instructions (including the XML declaration).
+_MISC = re.compile(rb"(?:\xef\xbb\xbf)?(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.DOTALL)
+_DOCTYPE = re.compile(rb"<!DOCTYPE\s[^>\[]*(?P<subset>\[)?[^>]*>")
 _VALIDITY_ERROR = "validity error :"
 
 
@@ -29,14 +31,18 @@ def xmllint_path():
 
 
 def _with_system_doctype(document, dtd_path):
-    """Return ``document`` with its DOCTYPE pointing at ``dtd_path``."""
+    """Return ``document`` with its DOCTYPE pointing at ``dtd_path``.
 
-    if _DOCTYPE_WITH_SUBSET.search(document):
-        raise AssertionError("FCPXML DOCTYPE internal subsets are not supported")
+    Only a DOCTYPE in the prolog is replaced, so DOCTYPE-like text in a
+    comment, processing instruction or the document body is left alone.
+    """
+
     doctype = b'<!DOCTYPE fcpxml SYSTEM "' + Path(dtd_path).resolve().as_uri().encode("utf-8") + b'">'
-    replaced, count = _DOCTYPE.subn(lambda _match: doctype, document, count=1)
-    if count:
-        return replaced
+    existing = _DOCTYPE.match(document, _MISC.match(document).end())
+    if existing:
+        if existing.group("subset"):
+            raise AssertionError("FCPXML DOCTYPE internal subsets are not supported")
+        return document[:existing.start()] + doctype + document[existing.end():]
     declaration = _XML_DECLARATION.match(document)
     if declaration:
         # Stay on the declaration's line so reported line numbers are unchanged.
