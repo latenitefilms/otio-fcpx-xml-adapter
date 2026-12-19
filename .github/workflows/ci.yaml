@@ -30,6 +30,13 @@ jobs:
         python-version: [ "3.11", "3.12", "3.13", "3.14", "3.15" ]
         # The oldest supported release (also the latest release) and main.
         otio-version: [ "0.18.1", "main" ]
+        exclude:
+          # OpenTimelineIO 0.18.1 only publishes wheels up to CPython 3.13,
+          # and its bindings fail on 3.14+ ("RuntimeError: bad any cast").
+          - otio-version: "0.18.1"
+            python-version: "3.14"
+          - otio-version: "0.18.1"
+            python-version: "3.15"
 
     runs-on: ${{ matrix.os }}
 
@@ -75,9 +82,7 @@ jobs:
           if [[ "${{ matrix.otio-version }}" == "main" ]]; then
             pip install "git+https://github.com/AcademySoftwareFoundation/OpenTimelineIO.git"
           else
-            # 0.18.1 publishes wheels up to CPython 3.13; newer Pythons build
-            # it from the sdist.
-            pip install "OpenTimelineIO==${{ matrix.otio-version }}"
+            pip install "OpenTimelineIO==${{ matrix.otio-version }}" --only-binary :all:
           fi
         shell: bash
 

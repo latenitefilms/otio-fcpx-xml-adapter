@@ -5,7 +5,8 @@
 ### Dependencies
 
 - Require OpenTimelineIO 0.18.1 or newer (was 0.17.0). CI tests the 0.18.1
-  release and OpenTimelineIO `main`.
+  release on Python 3.11 to 3.13, and OpenTimelineIO `main` on Python 3.11 to
+  3.15. OpenTimelineIO 0.18.1 does not support Python 3.14 or newer.
 - Require Python 3.11 or newer. Python 3.10 reached end of life in October
   2026. CI tests Python 3.11 to 3.15.
 - Require `hatchling >= 1.33.0` to build.

@@ -229,7 +229,7 @@ It has a 30 day free trial, and is also available on the Mac App Store.
 ## Requirements
 
 - Python 3.11 or newer (CI tests 3.11 to 3.15)
-- OpenTimelineIO 0.18.1 or newer (CI tests 0.18.1 and `main`)
+- OpenTimelineIO 0.18.1 or newer (CI tests 0.18.1 and `main`). OpenTimelineIO 0.18.1 supports Python 3.11 to 3.13. On Python 3.14 and 3.15, use OpenTimelineIO `main` until its next release.
 - Optional: `xmllint` from libxml2 for DTD validation in the tests (any version, including 2.15 and newer)
 
 ---
